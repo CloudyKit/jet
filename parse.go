@@ -538,18 +538,20 @@ func (t *Template) action() (n Node) {
 	}
 
 	t.backup()
-	action := t.newAction(t.peek().pos, t.lex.lineNumber())
+	pos, line := t.peek().pos, t.lex.lineNumber()
+	var set *SetNode
 
 	expr := t.assignmentOrExpression("command")
 	if expr.Type() == NodeSet {
-		action.Set = expr.(*SetNode)
+		set = expr.(*SetNode)
 		expr = nil
 		if t.expectOneOf(itemSemicolon, itemRightDelim, "command", "semicolon or right delimiter").typ == itemSemicolon {
 			expr = t.expression("command", "pipeline base expression")
 		}
 	}
+	action := t.newAction(pos, line, set, expr != nil)
 	if expr != nil {
-		action.Pipe = t.pipeline("command", expr)
+		t.pipeline(action.Pipe, expr)
 	}
 	return action
 }
@@ -718,14 +720,8 @@ func (t *Template) expression(context, as string) Expression {
 	return expr
 }
 
-func (t *Template) pipeline(context string, baseExprMutate Expression) (pipe *PipeNode) {
-	pos := t.peekNonSpace().pos
-	pipe = t.newPipeline(pos, t.lex.lineNumber())
-
-	if baseExprMutate == nil {
-		pipe.errorf("parsing %s pipeline: first expression cannot be nil", context)
-	}
-	pipe.append(t.command(baseExprMutate))
+func (t *Template) pipeline(pipe *PipeNode, expr Expression) {
+	t.command(pipe.Cmds[0], expr)
 
 	for {
 		token := t.expectOneOf(itemPipe, itemRightDelim, "pipeline", "pipe or right delimiter")
@@ -736,17 +732,17 @@ func (t *Template) pipeline(context string, baseExprMutate Expression) (pipe *Pi
 		switch token.typ {
 		case itemField, itemIdentifier:
 			t.backup()
-			pipe.append(t.command(nil))
+			cmd := new(CommandNode)
+			t.command(cmd, nil)
+			pipe.append(cmd)
 		default:
 			t.unexpected(token, "pipeline", "field or identifier")
 		}
 	}
-
-	return
 }
 
-func (t *Template) command(baseExpr Expression) *CommandNode {
-	cmd := t.newCommand(t.peekNonSpace().pos)
+func (t *Template) command(cmd *CommandNode, baseExpr Expression) {
+	cmd.NodeBase = NodeBase{TemplatePath: t.Name, NodeType: NodeCommand, Pos: t.peekNonSpace().pos}
 
 	if baseExpr == nil {
 		baseExpr = t.expression("command", "name")
@@ -755,7 +751,7 @@ func (t *Template) command(baseExpr Expression) *CommandNode {
 	if baseExpr.Type() == NodeCallExpr {
 		call := baseExpr.(*CallExprNode)
 		cmd.CallExprNode = *call
-		return cmd
+		return
 	}
 
 	cmd.BaseExpr = baseExpr
@@ -771,8 +767,6 @@ func (t *Template) command(baseExpr Expression) *CommandNode {
 	if cmd.BaseExpr == nil {
 		t.errorf("empty command")
 	}
-
-	return cmd
 }
 
 // operand:
