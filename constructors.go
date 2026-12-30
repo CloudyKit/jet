@@ -70,16 +70,25 @@ func (t *Template) newText(pos Pos, text string) *TextNode {
 	return &TextNode{NodeBase: NodeBase{TemplatePath: t.Name, NodeType: NodeText, Pos: pos}, Text: []byte(text)}
 }
 
-func (t *Template) newPipeline(pos Pos, line int) *PipeNode {
-	return &PipeNode{NodeBase: NodeBase{TemplatePath: t.Name, NodeType: NodePipe, Pos: pos, Line: line}}
-}
-
-func (t *Template) newAction(pos Pos, line int) *ActionNode {
-	return &ActionNode{NodeBase: NodeBase{TemplatePath: t.Name, NodeType: NodeAction, Pos: pos, Line: line}}
-}
-
-func (t *Template) newCommand(pos Pos) *CommandNode {
-	return &CommandNode{NodeBase: NodeBase{TemplatePath: t.Name, NodeType: NodeCommand, Pos: pos}}
+// An output action always has a pipeline with at least one command.
+// Allocate them and the first command slot together. Assignment-only
+// actions need just the action node.
+func (t *Template) newAction(pos Pos, line int, set *SetNode, piped bool) *ActionNode {
+	base := NodeBase{TemplatePath: t.Name, NodeType: NodeAction, Pos: pos, Line: line}
+	if !piped {
+		return &ActionNode{NodeBase: base, Set: set}
+	}
+	nodes := new(struct {
+		first   [1]*CommandNode
+		action  ActionNode
+		pipe    PipeNode
+		command CommandNode
+	})
+	nodes.action = ActionNode{NodeBase: base, Set: set, Pipe: &nodes.pipe}
+	nodes.pipe.NodeBase = NodeBase{TemplatePath: t.Name, NodeType: NodePipe, Pos: t.peekNonSpace().pos, Line: t.lex.lineNumber()}
+	nodes.first[0] = &nodes.command
+	nodes.pipe.Cmds = nodes.first[:]
+	return &nodes.action
 }
 
 func (t *Template) newNil(pos Pos) *NilNode {
